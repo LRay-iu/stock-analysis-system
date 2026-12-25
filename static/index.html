@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>多市场股票分析系统 · A股 / 港股 / 美股</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/echarts.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <h1>多市场股票分析系统</h1>
+        <p>基本面 · 估值 · 技术面 · 资金面 · 风险 —— 五维结构化分析原型（A股 / 港股 / 美股）</p>
+      </div>
+      <div class="sys-status">
+        <span class="dot" id="health-dot"></span>
+        <span id="health-text">正在连接数据源…</span>
+      </div>
+    </div>
+    <nav class="tabs">
+      <button class="tab active" data-view="analysis">个股分析</button>
+      <button class="tab" data-view="compare">自选对比</button>
+      <button class="tab" data-view="market">市场估值</button>
+      <button class="tab" data-view="architecture">系统架构</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <!-- 个股分析 -->
+    <section class="view active" id="view-analysis">
+      <div class="search-panel">
+        <div class="search-wrap">
+          <input class="search-input" id="symbol-input" placeholder="输入代码或名称，如 600519 / 00700 / AAPL / 腾讯控股" autocomplete="off">
+          <div class="suggest" id="suggest"></div>
+        </div>
+        <button class="btn" id="analyze-btn">分析</button>
+        <div class="quick">
+          <span>快捷：</span>
+          <button class="chip" data-symbol="600519">600519 贵州茅台</button>
+          <button class="chip" data-symbol="00700">00700 腾讯控股</button>
+          <button class="chip" data-symbol="AAPL">AAPL 苹果</button>
+          <button class="chip" id="add-watch-btn">+ 加入自选对比</button>
+        </div>
+      </div>
+
+      <div id="analysis-body">
+        <div class="loading" id="loading">正在拉取实时行情、K线、资金流与财务数据…</div>
+      </div>
+    </section>
+
+    <!-- 自选对比 -->
+    <section class="view" id="view-compare">
+      <div class="search-panel">
+        <div class="search-wrap">
+          <input class="search-input" id="compare-input" placeholder="输入代码加入对比，如 600519 / 00700 / AAPL" autocomplete="off">
+          <div class="suggest" id="compare-suggest"></div>
+        </div>
+        <button class="btn" id="compare-add-btn">加入对比</button>
+        <button class="btn ghost" id="compare-run-btn">刷新对比</button>
+        <div class="quick"><span>最多 6 只；点击表内「移除」可删除</span></div>
+      </div>
+      <div class="card">
+        <h3 class="card-title">横向对比 <small id="compare-meta"></small></h3>
+        <div id="compare-content"><div class="empty">尚未添加标的，可在上方输入代码，或在「个股分析」页点击「加入自选对比」。</div></div>
+      </div>
+    </section>
+
+    <!-- 市场估值 -->
+    <section class="view" id="view-market">
+      <div class="search-panel">
+        <span style="font-weight:600;color:#1e4e79">跨市场整体估值分析</span>
+        <span style="font-size:12px;color:#6b7280">按总市值降序取各市场大市值样本池，统计 PE TTM / PB 集中趋势与分布</span>
+        <span style="flex:1"></span>
+        <label style="font-size:12px;color:#6b7280">样本规模：
+          <select id="market-top" style="padding:5px 8px;border:1px solid #cdd6e2;border-radius:6px;background:#fff">
+            <option value="50">各市场前 50 只</option>
+            <option value="100" selected>各市场前 100 只</option>
+            <option value="200">各市场前 200 只</option>
+          </select>
+        </label>
+        <button class="btn" id="market-refresh-btn">刷新估值</button>
+      </div>
+      <div id="market-content"><div class="loading">正在拉取三市场样本估值数据…</div></div>
+    </section>
+
+    <!-- 系统架构 -->
+    <section class="view" id="view-architecture">
+      <div class="card">
+        <h3 class="card-title">一、系统数据流 <small>本地 Python 标准库服务 + 公开行情接口 + 纯前端 ECharts</small></h3>
+        <div class="arch-flow">
+          <div class="arch-node"><h4>1. 标的解析层</h4><p>统一 A股(6位)/港股(5位)/美股(ticker) 代码，映射为交易所 secid，支持名称与拼音搜索。</p></div>
+          <div class="arrow">→</div>
+          <div class="arch-node"><h4>2. 数据适配层</h4><p>行情 / 前复权日K / 主力资金流 / 8年年报与季报（单季结算）/ 资产负债表 / 现金流量表 / 分红 / 8年历史估值（周线市值）；带 TTL 缓存、来源与时点标注，缺失不填 0。</p></div>
+          <div class="arrow">→</div>
+          <div class="arch-node"><h4>3. 指标与评分引擎</h4><p>EMA/MACD/RSI/KDJ/BOLL/ATR/ADX/OBV；三维技术投票 + 五维加权评分 + 风险度量 + PE/PS/PB/股息率下拉切换均值±1σ 带。</p></div>
+          <div class="arrow">→</div>
+          <div class="arch-node"><h4>4. 展示与对比层</h4><p>单标的仪表盘（季度业绩+周线市值双坐标、8年财报、下拉切换估值带、最新一期资产/负债红蓝双柱状图）、自选对比、跨市场估值历史折线与营收柱；数字可追溯。</p></div>
+        </div>
+      </div>
+
+      <div class="grid grid-2">
+        <div class="card">
+          <h3 class="card-title">二、五维评分框架 <small>仅作信息聚合，不构成投资建议</small></h3>
+          <table>
+            <thead><tr><th>维度</th><th>权重</th><th>核心输入</th><th>口径说明</th></tr></thead>
+            <tbody>
+              <tr><td>基本面</td><td>20%</td><td>营收/净利累计同比、ROE、毛利率</td><td style="text-align:left">A股取财报；港美股仅 ROE 可得</td></tr>
+              <tr><td>估值</td><td>20%</td><td>PE TTM 近8年分位、PE TTM、PB</td><td style="text-align:left">分位 30%/70% 分档（评分口径）；图表仅展示均值±1σ 三色虚线，港美股无历史分位</td></tr>
+              <tr><td>技术面</td><td>30%</td><td>趋势维(EMA20/80+ADX)、均值回归维(RSI/BOLL)、量价维(OBV/量比)</td><td style="text-align:left">均线 MA5/20/80；趋势方向优先，短期信号最后</td></tr>
+              <tr><td>资金面</td><td>20%</td><td>主力净流入 5/20 日累计占成交额比</td><td style="text-align:left">±0.5% 为显著阈值</td></tr>
+              <tr><td>风险</td><td>10%</td><td>年化波动率、近1年最大回撤、VaR95、ATR</td><td style="text-align:left">反向计分，波动/回撤越大分越低</td></tr>
+            </tbody>
+          </table>
+          <div class="note">某维度数据缺失时，该维度权重按比例重新分配至其余可得维度，并在界面标注「缺失 / 部分覆盖」，避免用 0 值冒充真实数据。</div>
+        </div>
+        <div class="card">
+          <h3 class="card-title">三、三市场数据覆盖矩阵 <small>运行时实测口径</small></h3>
+          <table>
+            <thead><tr><th>数据项</th><th>A股</th><th>港股</th><th>美股</th></tr></thead>
+            <tbody>
+              <tr><td>实时/延时行情、PE TTM、PB、ROE、市值</td><td>✓</td><td>✓</td><td>✓</td></tr>
+              <tr><td>前复权日K（260 交易日）</td><td>✓</td><td>✓</td><td>✓</td></tr>
+              <tr><td>主力资金净流入（近 20 日）</td><td>✓</td><td>✓</td><td>✓</td></tr>
+              <tr><td>近 8 年年报 / 季报（单季结算业绩 + 周线市值）</td><td>✓</td><td>未覆盖</td><td>未覆盖</td></tr>
+              <tr><td>资产负债表（最新一期，资产红/负债蓝双柱状图）</td><td>✓</td><td>未覆盖</td><td>未覆盖</td></tr>
+              <tr><td>现金流量表（经营/投资/筹资/现金净增）</td><td>✓</td><td>未覆盖</td><td>未覆盖</td></tr>
+              <tr><td>近 8 年 PE/PS/PB/股息率下拉切换均值±1σ 带</td><td>✓</td><td>未覆盖</td><td>未覆盖</td></tr>
+              <tr><td>跨市场大市值样本估值汇总</td><td>✓</td><td>✓</td><td>✓</td></tr>
+              <tr><td>A股固定样本池 8 年估值折线与年度营收</td><td>✓</td><td>未覆盖</td><td>未覆盖</td></tr>
+              <tr><td>交易状态与涨跌颜色</td><td colspan="3" style="text-align:left">按北京时间判定；统一红涨绿跌（中国习惯），币种按本地市场标注</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">四、原型边界与扩展建议</h3>
+        <table>
+          <thead><tr><th>模块</th><th>当前原型实现</th><th>生产化扩展方向</th></tr></thead>
+          <tbody>
+            <tr><td>数据源</td><td style="text-align:left">东方财富公开接口 + 45分钟~2小时 TTL 缓存</td><td style="text-align:left">多源容灾（交易所/持牌行情商）、限流与审计、WebSocket 推送</td></tr>
+            <tr><td>因子与回测</td><td style="text-align:left">规则型维度打分，无 IC/IR 验证</td><td style="text-align:left">引入 IC/IR、行业中性化、分层回测、样本外 walk-forward</td></tr>
+            <tr><td>基本面</td><td style="text-align:left">A股 8 年年报 + 季报单季结算 + 财报摘要 + 最新一期资产负债表 + 现金流量表 + 行情估值字段</td><td style="text-align:left">完整三表建模、TTM 滚动、财年口径对齐、港美股财务数据源接入</td></tr>
+            <tr><td>组合与风控</td><td style="text-align:left">单标的风险指标 + 自选横向对比</td><td style="text-align:left">持仓录入、相关性矩阵、行业/风格暴露、VaR/CVaR 组合层面压力测试</td></tr>
+            <tr><td>市场估值</td><td style="text-align:left">三市场市值前 N 样本截面 + A股固定池 8 年估值折线叠加年度营收柱</td><td style="text-align:left">接入指数官方估值、时点成分股回溯、全市场截面与行业中性化对比</td></tr>
+            <tr><td>预警</td><td style="text-align:left">静态阈值展示</td><td style="text-align:left">条件告警引擎（价格/估值分位/资金异动/财报披露）+ 推送通道</td></tr>
+          </tbody>
+        </table>
+        <div class="disclaimer">
+          <strong>免责声明</strong>：以上内容基于公开数据和量化分析，仅供参考，不构成投资建议。市场有风险，投资需谨慎。任何投资决策应结合个人风险承受能力、资金状况和投资目标独立判断，必要时咨询持牌专业机构。过往表现不预示未来收益。
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

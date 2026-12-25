@@ -1,0 +1,15 @@
+# Python 字节码
+__pycache__/
+*.py[cod]
+
+# 运行时行情缓存与同步导出（可自动重建）
+data/cache/
+data/sync/
+
+# 服务运行日志
+data/*.log
+
+# 临时截图与系统文件
+*.png
+.DS_Store
+Thumbs.db
