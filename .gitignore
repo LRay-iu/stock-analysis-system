@@ -2,12 +2,20 @@
 __pycache__/
 *.py[cod]
 
-# 运行时行情缓存与同步导出（可自动重建）
+# 运行时行情缓存、SQLite 数据库与同步导出（可自动重建）
 data/cache/
 data/sync/
+data/*.db
+data/*.db-wal
+data/*.db-shm
 
 # 服务运行日志
 data/*.log
+
+# 打包构建中间目录与产物（exe 可分发）
+build/
+dist/
+build_exe.py
 
 # 临时截图与系统文件
 *.png

@@ -7,18 +7,22 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import mimetypes
 import os
 import sys
+import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import adapter  # noqa: E402
+import database  # noqa: E402
 import indicators  # noqa: E402
+import index_valuation  # noqa: E402
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE_DIR = database.RESOURCE_DIR
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("PORT", "8765"))
@@ -61,6 +65,47 @@ def analyze_one(raw_symbol: str, compact: bool = False) -> dict:
     return result
 
 
+def _resolve_watch_symbols(symbols: list[str]) -> tuple[list[str], dict[str, dict]]:
+    """解析自选代码为 (保留的展示代码列表, 大写代码 -> 详情映射)。"""
+    ordered: list[str] = []
+    rmap: dict[str, dict] = {}
+    for raw in symbols:
+        s = str(raw or "").strip()
+        if not s:
+            continue
+        key = s.upper()
+        if key in rmap:
+            continue
+        info = {"symbol": s, "secid": None, "code": s, "name": s, "market": ""}
+        try:
+            r = adapter.resolve_symbol(s)
+            info.update({
+                "secid": r.get("secid"), "code": r.get("code") or s,
+                "name": r.get("name") or s, "market": r.get("market") or "",
+            })
+        except Exception:  # noqa: BLE001
+            pass
+        ordered.append(s)
+        rmap[key] = info
+    return ordered, rmap
+
+
+def _warm_watchlist_data(rmap: dict[str, dict]) -> None:
+    """自选入库后后台预热行情与日 K 到统一 SQLite，供自选对比与个股分析直接命中本地库。"""
+    def _job():
+        for info in list(rmap.values())[:15]:
+            secid = info.get("secid")
+            if not secid:
+                continue
+            try:
+                adapter.get_quote(secid)
+                adapter.get_kline(secid, limit=260)
+            except Exception:  # noqa: BLE001
+                pass
+
+    threading.Thread(target=_job, daemon=True).start()
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args) -> None:  # noqa: A002
         sys.stderr.write("[%s] %s\n" % (self.log_date_time_string(), fmt % args))
@@ -101,23 +146,136 @@ class Handler(BaseHTTPRequestHandler):
                 years = max(3, min(10, int(qs.get("years", "8"))))
                 raw = adapter.get_market_valuation_history(years=years, top=top)
                 return self._json(200, indicators.market_history_summary(raw))
+            if path == "/api/market-indices":
+                folder_url = ""
+                tables_cfg = index_valuation._library_info("CSI300")
+                folder_url = tables_cfg.get("folder_url") or ""
+                items = []
+                for cfg in index_valuation.INDICES:
+                    k = cfg["key"]
+                    p = index_valuation._load_result(k)
+                    info = {
+                        "key": k, "name": cfg["name"], "region": cfg["region"],
+                        "proxy_name": cfg.get("proxy_name"),
+                        "revenue_unit": cfg["unit"], "currency": cfg["currency"],
+                        "has_cache": p is not None,
+                        "stale": index_valuation.is_stale(p) if p else False,
+                        "refreshing": index_valuation.is_refreshing(k),
+                        "fetched_at": p.get("fetched_at") if p else None,
+                        "constituent_count": p.get("constituent_count") if p else None,
+                        "summary": (p.get("summary") if p else None),
+                        "library": index_valuation._library_info(k),
+                        "build_error": index_valuation.last_error(k),
+                    }
+                    items.append(info)
+                return self._json(200, {
+                    "indices": items, "folder_url": folder_url,
+                    "ttl_seconds": index_valuation.TTL_SECONDS,
+                    "server_time": adapter.ts_str(),
+                })
+            if path == "/api/market-index":
+                key = qs.get("key", "")
+                if key not in index_valuation.INDEX_MAP:
+                    return self._json(400, {"error": f"未知指数 key：{key}，可选：{','.join(index_valuation.INDEX_MAP.keys())}"})
+                years = 10 if str(qs.get("years", "5")) == "10" else 5
+                if qs.get("refresh") == "1":
+                    index_valuation.refresh_async(key, force=True)
+                vp = index_valuation.view_payload(key, years)
+                if vp is None:
+                    started = index_valuation.refresh_async(key, force=True)
+                    return self._json(200, {
+                        "building": True, "key": key, "years": years,
+                        "name": index_valuation.INDEX_MAP[key]["name"],
+                        "refreshing": True, "refresh_started": started,
+                        "build_error": index_valuation.last_error(key),
+                        "library": index_valuation._library_info(key),
+                    })
+                stale = index_valuation.is_stale({"ts": vp["ts"]})
+                if stale and not index_valuation.is_refreshing(key):
+                    index_valuation.refresh_async(key, force=False)
+                vp["building"] = False
+                vp["stale"] = stale
+                vp["refreshing"] = index_valuation.is_refreshing(key)
+                vp["build_error"] = index_valuation.last_error(key)
+                return self._json(200, vp)
+            if path == "/api/watchlist":
+                rows = database.watchlist_list()
+                return self._json(200, {
+                    "symbols": [r["symbol"] for r in rows],
+                    "items": rows,
+                    "fetched_at": adapter.ts_str(),
+                    "storage": "SQLite data/stock_analysis.db (watchlist/securities)",
+                })
             if path == "/api/compare":
                 raw = qs.get("symbols", "")
-                syms = [s.strip() for s in raw.split(",") if s.strip()][:6]
+                syms = [s.strip() for s in raw.split(",") if s.strip()][:50]
                 if not syms:
                     return self._json(400, {"error": "缺少 symbols 参数"})
-                items, errors = [], []
-                for s in syms:
+
+                def _one(s):
                     try:
-                        items.append(analyze_one(s, compact=True))
+                        return ("ok", analyze_one(s, compact=True))
                     except Exception as exc:  # noqa: BLE001
-                        errors.append({"symbol": s, "error": str(exc)})
+                        return ("err", {"symbol": s, "error": str(exc)})
+
+                # 8 线程并发拉取，支持最多 50 只自选在合理时间内出结果；pool.map 保持输入顺序
+                with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+                    results = list(pool.map(_one, syms))
+                items = [r[1] for r in results if r[0] == "ok"]
+                errors = [r[1] for r in results if r[0] == "err"]
                 return self._json(200, {"items": items, "errors": errors, "fetched_at": adapter.ts_str()})
             if path.startswith("/api/"):
                 return self._json(404, {"error": "未知接口"})
             return self._static(path)
         except adapter.DataUnavailable as exc:
             return self._json(404, {"error": str(exc), "time": adapter.ts_str()})
+        except Exception as exc:  # noqa: BLE001
+            return self._json(500, {"error": f"服务内部错误：{type(exc).__name__}: {exc}"})
+
+    def _read_json_body(self) -> dict:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0 or length > 1024 * 1024:
+            return {}
+        raw = self.rfile.read(length).decode("utf-8", errors="replace")
+        try:
+            d = json.loads(raw)
+            return d if isinstance(d, dict) else {}
+        except ValueError:
+            return {}
+
+    def do_POST(self) -> None:  # noqa: N802
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        try:
+            if path == "/api/watchlist":
+                body = self._read_json_body()
+                if "symbols" in body and isinstance(body.get("symbols"), list):
+                    ordered, rmap = _resolve_watch_symbols(body["symbols"])
+                else:
+                    sym = str(body.get("symbol") or "").strip()
+                    cur = [r["symbol"] for r in database.watchlist_list()]
+                    ordered, rmap = _resolve_watch_symbols(([sym] if sym else []) + cur)
+                rows = database.watchlist_save(ordered, rmap)
+                _warm_watchlist_data(rmap)
+                return self._json(200, {
+                    "ok": True, "symbols": [r["symbol"] for r in rows],
+                    "items": rows, "fetched_at": adapter.ts_str(),
+                })
+            return self._json(404, {"error": "未知接口"})
+        except Exception as exc:  # noqa: BLE001
+            return self._json(500, {"error": f"服务内部错误：{type(exc).__name__}: {exc}"})
+
+    def do_DELETE(self) -> None:  # noqa: N802
+        parsed = urllib.parse.urlparse(self.path)
+        qs = {k: v[0] for k, v in urllib.parse.parse_qs(parsed.query).items()}
+        try:
+            if parsed.path == "/api/watchlist":
+                target = (qs.get("symbol") or "").strip().upper()
+                cur = [r["symbol"] for r in database.watchlist_list()]
+                kept = [s for s in cur if s.upper() != target]
+                rows = database.watchlist_save(kept)
+                return self._json(200, {"ok": True, "symbols": [r["symbol"] for r in rows], "items": rows})
+            return self._json(404, {"error": "未知接口"})
         except Exception as exc:  # noqa: BLE001
             return self._json(500, {"error": f"服务内部错误：{type(exc).__name__}: {exc}"})
 
@@ -135,9 +293,41 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, f.read(), ctype)
 
 
+class _LocalHTTPServer(ThreadingHTTPServer):
+    # Windows 下 SO_REUSEADDR 会允许多个进程同时监听同一端口并随机分流连接，必须关闭以实现端口顺延
+    allow_reuse_address = (os.name != "nt")
+    daemon_threads = True
+
+
 def main() -> None:
-    srv = ThreadingHTTPServer((HOST, PORT), Handler)
-    print(f"Stock Analysis System ready at http://{HOST}:{PORT}")
+    try:
+        database.get_conn()
+    except Exception as exc:  # noqa: BLE001
+        print(f"数据库初始化提示：{exc}", flush=True)
+    srv = None
+    port = PORT
+    for candidate in range(PORT, PORT + 20):
+        try:
+            srv = _LocalHTTPServer((HOST, candidate), Handler)
+            port = candidate
+            break
+        except OSError:
+            continue
+    if srv is None:
+        raise SystemExit(f"端口 {PORT}–{PORT + 19} 均被占用，无法启动本地服务")
+    url = f"http://{HOST}:{port}/"
+    print("=" * 56)
+    print("  股票分析系统已启动")
+    print(f"  请在浏览器访问：{url}")
+    if database.IS_FROZEN:
+        print("  数据保存在本程序同目录的 data/ 文件夹中。")
+        print("  关闭本窗口（或按 Ctrl+C）即可停止服务。")
+        try:
+            import webbrowser
+            threading.Timer(1.2, lambda: webbrowser.open(url)).start()
+        except Exception:  # noqa: BLE001
+            pass
+    print("=" * 56, flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

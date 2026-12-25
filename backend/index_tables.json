@@ -1,0 +1,42 @@
+{
+  "folder_id": "afbyiUHh4wZ4ZtSMbTompE",
+  "folder_url": "https://www.workbuddy.cn/space/d/afbyiUHh4wZ4ZtSMbTompE",
+  "space_id": "aiQb2giytMfNa3FRHdjyHJ",
+  "tables": {
+    "CSI300": {
+      "title": "沪深300",
+      "database_id": "wqjGnMiUumnWG1Dxt2ZPcA",
+      "url": "https://www.workbuddy.cn/space/d/wqjGnMiUumnWG1Dxt2ZPcA"
+    },
+    "CSI500": {
+      "title": "中证500",
+      "database_id": "1pcjiVD1HVRMWT96ski6XE",
+      "url": "https://www.workbuddy.cn/space/d/1pcjiVD1HVRMWT96ski6XE"
+    },
+    "CSI1000": {
+      "title": "中证1000",
+      "database_id": "obrJm1AbCAKPdJj5ZFiQMH",
+      "url": "https://www.workbuddy.cn/space/d/obrJm1AbCAKPdJj5ZFiQMH"
+    },
+    "SPHLV50": {
+      "title": "南方标普红利低波50",
+      "database_id": "xPv7sqCqzXSTB0wNcwumQE",
+      "url": "https://www.workbuddy.cn/space/d/xPv7sqCqzXSTB0wNcwumQE"
+    },
+    "HSIII": {
+      "title": "恒生互联网指数",
+      "database_id": "qiYqVYovPcRp5HZailnWDY",
+      "url": "https://www.workbuddy.cn/space/d/qiYqVYovPcRp5HZailnWDY"
+    },
+    "SPX": {
+      "title": "美国标普500",
+      "database_id": "KtPp0ZMY3HFRW5RfbaLMNy",
+      "url": "https://www.workbuddy.cn/space/d/KtPp0ZMY3HFRW5RfbaLMNy"
+    },
+    "NDX100": {
+      "title": "美国纳斯达克100",
+      "database_id": "C1a98qawOv0jwxsprnen4i",
+      "url": "https://www.workbuddy.cn/space/d/C1a98qawOv0jwxsprnen4i"
+    }
+  }
+}

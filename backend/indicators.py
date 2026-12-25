@@ -363,6 +363,8 @@ def fundamental_signals(quote: dict, financials: list[dict]) -> dict:
         growth = sum(g_vals) / len(g_vals)
         parts.append(("成长性", growth))
     roe = quote.get("roe_pct")
+    if roe is None and financials:
+        roe = financials[0].get("roe_pct")
     roe_score = _piecewise(roe, [(-5, 20), (0, 40), (5, 55), (10, 70), (15, 85), (25, 95)])
     if roe_score is not None:
         parts.append(("盈利能力ROE", roe_score))
@@ -550,59 +552,312 @@ def performance_mcap_series(quarterly_fin: list[dict], val_history: list[dict]) 
 
 
 def cash_flow_summary(rows: list[dict]) -> dict:
+    annual = [r for r in rows if str(r.get("report_date") or "").endswith("-12-31")][:8]
     return {
-        "available": bool(rows),
+        "available": bool(annual),
         "unit": "元",
-        "source": "东方财富摘要现金流量表（RPT_DMSK_FN_CASHFLOW，A股）",
-        "periods": rows,
+        "source": "东方财富现金流量表（RPT_DMSK_FN_CASHFLOW，A股年报累计口径）",
+        "methodology": "近 8 个完整披露年度（12-31 年报累计数），非季度窗口拼接",
+        "periods": annual,
     }
 
 
-def balance_sheet_summary(rows: list[dict]) -> dict:
-    """把摘要资产负债表按资产 / 负债 / 所有者权益分区，并将未单列科目合并为差额项。
+# 完整资产负债表科目映射：(显示名, 东财字段名或候选列表, 层级)
+# 层级：0=普通明细项（进构成图）；1=小计（不进图，加粗）；2=总计（不进图，高亮）；9=其中项/备查项（不进图防重复）
+ASSET_SPEC = [
+    ("货币资金", "MONETARYFUNDS", 0),
+    ("其中：客户资金存款", "CUSTOMER_DEPOSIT", 9),
+    ("结算备付金", "SETTLE_EXCESS_RESERVE", 0),
+    ("其中：客户备付金", "CUSTOMER_EXCESS_RESERVE", 9),
+    ("现金及存放中央银行款项", "CASH_DEPOSIT_PBC", 0),
+    ("存放同业款项", "DEPOSIT_INTERBANK", 0),
+    ("拆出资金", "LEND_FUND", 0),
+    ("融出资金", "FIN_FUND", 0),
+    ("交易性金融资产", ["TRADE_FINASSET", "TRADE_FINASSET_NOTFVTPL", "FVTPL_FINASSET"], 0),
+    ("指定以公允价值计量金融资产", "APPOINT_FVTPL_FINASSET", 0),
+    ("衍生金融资产", "DERIVE_FINASSET", 0),
+    ("应收票据", "NOTE_RECE", 0),
+    ("应收账款", "ACCOUNTS_RECE", 0),
+    ("应收款项融资", "FINANCE_RECE", 0),
+    ("预付款项", "PREPAYMENT", 0),
+    ("其他应收款", ["TOTAL_OTHER_RECE", "OTHER_RECE"], 0),
+    ("买入返售金融资产", "BUY_RESALE_FINASSET", 0),
+    ("存货", "INVENTORY", 0),
+    ("合同资产", "CONTRACT_ASSET", 0),
+    ("持有待售资产", ["DIV_HOLDSALE_ASSET", "HOLDSALE_ASSET"], 0),
+    ("一年内到期的非流动资产", "NONCURRENT_ASSET_1YEAR", 0),
+    ("其他流动资产", "OTHER_CURRENT_ASSET", 0),
+    ("流动资产合计", "TOTAL_CURRENT_ASSETS", 1),
+    ("发放贷款及垫款", "LOAN_ADVANCE", 0),
+    ("债权投资", ["CREDITOR_INVEST", "AMORTIZE_COST_FINASSET"], 0),
+    ("其他债权投资", ["OTHER_CREDITOR_INVEST", "FVTOCI_FINASSET"], 0),
+    ("可供出售金融资产", "AVAILABLE_SALE_FINASSET", 0),
+    ("持有至到期投资", "HOLD_MATURITY_INVEST", 0),
+    ("长期应收款", "LONG_RECE", 0),
+    ("长期股权投资", "LONG_EQUITY_INVEST", 0),
+    ("其他权益工具投资", "OTHER_EQUITY_INVEST", 0),
+    ("其他非流动金融资产", "OTHER_NONCURRENT_FINASSET", 0),
+    ("投资性房地产", "INVEST_REALESTATE", 0),
+    ("固定资产", "FIXED_ASSET", 0),
+    ("在建工程", "CIP", 0),
+    ("生产性生物资产", "PRODUCTIVE_BIOLOGY_ASSET", 0),
+    ("油气资产", "OIL_GAS_ASSET", 0),
+    ("使用权资产", "USERIGHT_ASSET", 0),
+    ("无形资产", "INTANGIBLE_ASSET", 0),
+    ("开发支出", "DEVELOP_EXPENSE", 0),
+    ("商誉", "GOODWILL", 0),
+    ("长期待摊费用", "LONG_PREPAID_EXPENSE", 0),
+    ("递延所得税资产", "DEFER_TAX_ASSET", 0),
+    ("其他非流动资产", "OTHER_NONCURRENT_ASSET", 0),
+    ("非流动资产合计", "TOTAL_NONCURRENT_ASSETS", 1),
+    ("其他资产", "OTHER_ASSET", 0),
+    ("资产合计", "TOTAL_ASSETS", 2),
+]
 
-    口径说明：数据源为东方财富摘要资产负债表，仅提供主要科目；
-    "其他资产（合并项）" = 资产合计 - 已单列资产项目之和，"其他负债（合并项）" 同理，
-    缺失明细按 0 参与倒算，因此合并项同时涵盖未单列科目与数据源未披露科目，不等同于标准准则下的流动/非流动分类。
+LIAB_SPEC = [
+    ("短期借款", "SHORT_LOAN", 0),
+    ("向中央银行借款", "LOAN_PBC", 0),
+    ("拆入资金", "BORROW_FUND", 0),
+    ("交易性金融负债", ["TRADE_FINLIAB", "TRADE_FINLIAB_NOTFVTPL", "FVTPL_FINLIAB"], 0),
+    ("衍生金融负债", "DERIVE_FINLIAB", 0),
+    ("应付票据", "NOTE_PAYABLE", 0),
+    ("应付账款", "ACCOUNTS_PAYABLE", 0),
+    ("预收款项", "ADVANCE_RECEIVABLES", 0),
+    ("合同负债", "CONTRACT_LIAB", 0),
+    ("应付职工薪酬", "STAFF_SALARY_PAYABLE", 0),
+    ("应交税费", "TAX_PAYABLE", 0),
+    ("其他应付款", ["TOTAL_OTHER_PAYABLE", "OTHER_PAYABLE"], 0),
+    ("卖出回购金融资产款", "SELL_REPO_FINASSET", 0),
+    ("吸收存款及同业存放", "ACCEPT_DEPOSIT", 0),
+    ("代理买卖证券款", "AGENT_TRADE_SECURITY", 0),
+    ("代理承销证券款", "AGENT_UNDERWRITE_SECURITY", 0),
+    ("应付利息", "INTEREST_PAYABLE", 0),
+    ("应付股利", "DIVIDEND_PAYABLE", 0),
+    ("应付手续费及佣金", "FEE_COMMISSION_PAYABLE", 0),
+    ("持有待售负债", ["DIV_HOLDSALE_LIAB", "HOLDSALE_LIAB"], 0),
+    ("一年内到期的非流动负债", "NONCURRENT_LIAB_1YEAR", 0),
+    ("其他流动负债", "OTHER_CURRENT_LIAB", 0),
+    ("流动负债合计", "TOTAL_CURRENT_LIAB", 1),
+    ("长期借款", "LONG_LOAN", 0),
+    ("应付债券", "BOND_PAYABLE", 0),
+    ("其中：优先股", "PREFERRED_SHARES_PAYBALE", 9),
+    ("其中：永续债", "PERPETUAL_BOND_PAYBALE", 9),
+    ("租赁负债", "LEASE_LIAB", 0),
+    ("长期应付款", "LONG_PAYABLE", 0),
+    ("长期应付职工薪酬", "LONG_STAFFSALARY_PAYABLE", 0),
+    ("预计负债", "PREDICT_LIAB", 0),
+    ("递延收益", ["DEFER_INCOME", "DEFER_INCOME_1YEAR"], 0),
+    ("递延所得税负债", "DEFER_TAX_LIAB", 0),
+    ("其他非流动负债", "OTHER_NONCURRENT_LIAB", 0),
+    ("非流动负债合计", "TOTAL_NONCURRENT_LIAB", 1),
+    ("其他负债", "OTHER_LIAB", 0),
+    ("负债合计", "TOTAL_LIABILITIES", 2),
+]
+
+EQUITY_SPEC = [
+    ("实收资本（或股本）", "SHARE_CAPITAL", 0),
+    ("其他权益工具", "OTHER_EQUITY_TOOL", 0),
+    ("其中：优先股", "PREFERRED_SHARES", 9),
+    ("其中：永续债", "PERPETUAL_BOND", 9),
+    ("资本公积", "CAPITAL_RESERVE", 0),
+    ("减：库存股", "TREASURY_SHARES", 0),
+    ("其他综合收益", "OTHER_COMPRE_INCOME", 0),
+    ("专项储备", "SPECIAL_RESERVE", 0),
+    ("盈余公积", "SURPLUS_RESERVE", 0),
+    ("一般风险准备", "GENERAL_RISK_RESERVE", 0),
+    ("未分配利润", "UNASSIGN_RPOFIT", 0),
+    ("归属于母公司股东权益合计", "TOTAL_PARENT_EQUITY", 1),
+    ("少数股东权益", "MINORITY_EQUITY", 0),
+    ("所有者权益合计（含少数股东权益）", "TOTAL_EQUITY", 2),
+]
+
+
+def _bs_pick(fields: dict, key_or_keys) -> float | None:
+    keys = key_or_keys if isinstance(key_or_keys, list) else [key_or_keys]
+    fallback = None
+    for k in keys:
+        v = fields.get(k)
+        if v is not None and v != 0:
+            return v
+        if fallback is None and v is not None:
+            fallback = v
+    return fallback
+
+
+def _build_detail_items(spec: list, fields: dict, base_total: float | None) -> list[dict]:
+    items = []
+    for name, key, level in spec:
+        v = _bs_pick(fields, key)
+        if v is None or v == 0:
+            continue
+        items.append({
+            "name": name,
+            "value": v,
+            "level": level,
+            "share_pct": round(v / base_total * 100, 2) if (base_total and v >= 0) else None,
+        })
+    # 应收票据及应收账款 / 应付票据及应付账款：仅在未单独披露票据与账款明细时采用合并列示字段
+    return items
+
+
+def _apply_combined_note_items(items: list[dict], fields: dict, combined_key: str, label: str,
+                               first_key: str, base_total: float | None) -> list[dict]:
+    if first_key in ("NOTE_RECE", "NOTE_PAYABLE"):
+        has_separate = any(it["name"] in ("应收票据", "应收账款") for it in items)
+    else:
+        has_separate = any(it["name"] in ("应付票据", "应付账款") for it in items)
+    if has_separate:
+        return items
+    v = fields.get(combined_key)
+    if v is None or v == 0:
+        return items
+    entry = {
+        "name": label, "value": v, "level": 0,
+        "share_pct": round(v / base_total * 100, 2) if (base_total and v >= 0) else None,
+    }
+    out = []
+    inserted = False
+    anchor = "预付款项" if first_key == "NOTE_RECE" else "预收款项"
+    for it in items:
+        if not inserted and it["name"] in (anchor, "其他应收款", "合同负债"):
+            out.append(entry)
+            inserted = True
+        out.append(it)
+    if not inserted:
+        out.insert(0, entry)
+    return out
+
+
+# 构成柱状图专用「合并同类项」规则：顺序匹配首个命中桶，未命中进最后的「其他」桶，最多 8 组
+_ASSET_CHART_GROUPS: list[tuple[str, list[str]]] = [
+    ("货币资金及存放款项", ["货币资金", "现金及存放中央银行", "结算备付金", "存放同业"]),
+    ("金融投资及债券资产", ["交易性金融资产", "衍生金融资产", "债权投资", "其他债权投资",
+                        "其他权益工具投资", "其他非流动金融资产", "公允价值计量金融资产", "发放贷款及垫款"]),
+    ("应收票据账款及预付", ["应收票据", "应收账款", "应收款项融资", "预付款项", "其他应收款", "长期应收款", "应收利息", "应收保费", "应收分保"]),
+    ("存货与合同资产", ["存货", "合同资产", "持有待售资产"]),
+    ("固定及在建等长期资产", ["固定资产", "在建工程", "工程物资", "使用权资产", "油气资产", "生产性生物资产", "固定资产清理"]),
+    ("无形、商誉及长期待摊", ["无形资产", "商誉", "开发支出", "长期待摊费用", "递延所得税资产"]),
+    ("同业拆借及融出买入", ["融出资金", "拆出资金", "买入返售", "存出保证金"]),
+]
+_LIAB_CHART_GROUPS: list[tuple[str, list[str]]] = [
+    ("借款、债券及交易性负债", ["短期借款", "长期借款", "应付债券", "应付短期债券", "一年内到期的非流动负债", "交易性金融负债", "衍生金融负债"]),
+    ("同业负债与客户资金", ["吸收存款", "同业存放", "存放款项", "拆入资金", "卖出回购", "代理买卖证券款", "代理承销证券款", "其他金融机构存放"]),
+    ("应付票据及应付账款", ["应付票据", "应付账款"]),
+    ("合同负债与预收款项", ["合同负债", "预收款项"]),
+    ("应付薪酬、税费及股利", ["应付职工薪酬", "应交税费", "应付股利", "应付利息"]),
+    ("保险合同准备金", ["保险合同准备金", "未到期责任准备金", "未决赔款准备金", "寿险责任准备金", "长期健康险责任准备金", "责任准备金"]),
+    ("其他应付款项", ["其他应付款"]),
+]
+
+
+def _chart_items(items: list[dict], total: float | None, side: str = "asset") -> list[dict]:
+    """将 level=0 明细科目合并同类项为不超过 8 个分组（仅排除合计/小计/其中项，不做总额倒算）。"""
+    rules = _ASSET_CHART_GROUPS if side == "asset" else _LIAB_CHART_GROUPS
+    other_name = "其他资产（合并）" if side == "asset" else "其他负债（合并）"
+    groups: dict[str, dict] = {}
+    for x in items:
+        if x.get("level") != 0 or x.get("value") in (None, 0):
+            continue
+        name = x["name"]
+        target = other_name
+        for gname, kws in rules:
+            if any(kw in name for kw in kws):
+                target = gname
+                break
+        g = groups.setdefault(target, {"name": target, "value": 0.0, "members": []})
+        g["value"] += x["value"]
+        g["members"].append(name)
+    arr = sorted(groups.values(), key=lambda g: abs(g["value"]), reverse=True)
+    return [{
+        "name": g["name"],
+        "value": g["value"],
+        "share_pct": round(g["value"] / total * 100, 2) if (total and g["value"] >= 0) else None,
+        "members": g["members"],
+        "member_count": len(g["members"]),
+    } for g in arr]
+
+
+def balance_sheet_summary(rows: list[dict]) -> dict:
+    """完整资产负债表：按资产 / 负债 / 所有者权益详细科目列示，并提供去合计的构成图数据。
+
+    优先使用完整报表（通用 GBALANCE / 银行 BBALANCE / 证券 SBALANCE / 保险 IBALANCE）的 fields 明细，
+    仅列示报告期披露的非零科目；无 fields 时回退摘要主要科目。
     """
-    asset_keys = [("货币资金", "cash"), ("应收账款", "accounts_rece"), ("存货", "inventory"), ("固定资产", "fixed_asset")]
-    liab_keys = [("应付账款", "accounts_payable"), ("预收款项", "advance_receivables"), ("短期借款", "short_loan")]
     periods = []
+    detailed = False
+    org_label = "通用企业"
+    report_name = "RPT_F10_FINANCE_GBALANCE"
     for r in rows:
         ta, tl, te = r.get("total_assets"), r.get("total_liabilities"), r.get("total_equity")
-        a_items = [{"name": n, "value": r.get(k)} for n, k in asset_keys]
-        l_items = [{"name": n, "value": r.get(k)} for n, k in liab_keys]
-        a_known = [x["value"] for x in a_items if x["value"] is not None]
-        l_known = [x["value"] for x in l_items if x["value"] is not None]
-        # 缺失明细按 0 参与差额倒算，合并项因此涵盖「未单列科目 + 数据源未披露科目」
-        a_other = (ta - sum(a_known)) if ta is not None else None
-        l_other = (tl - sum(l_known)) if tl is not None else None
-        if a_other is not None and a_other < 0:
-            a_other = None
-        if l_other is not None and l_other < 0:
-            l_other = None
-        a_items.append({"name": "其他资产（合并项）", "value": a_other})
-        l_items.append({"name": "其他负债（合并项）", "value": l_other})
+        fields = r.get("fields")
+        org_label = r.get("org_label") or org_label
+        report_name = r.get("report_name") or report_name
+        if fields:
+            detailed = True
+            a_items = _build_detail_items(ASSET_SPEC, fields, ta)
+            a_items = _apply_combined_note_items(a_items, fields, "NOTE_ACCOUNTS_RECE", "应收票据及应收账款", "NOTE_RECE", ta)
+            l_items = _build_detail_items(LIAB_SPEC, fields, tl)
+            l_items = _apply_combined_note_items(l_items, fields, "NOTE_ACCOUNTS_PAYABLE", "应付票据及应付账款", "NOTE_PAYABLE", tl)
+            e_items = _build_detail_items(EQUITY_SPEC, fields, te)
+        else:
+            a_items = [
+                {"name": n, "value": r.get(k), "level": 0}
+                for n, k in [("货币资金", "cash"), ("应收账款", "accounts_rece"), ("存货", "inventory"), ("固定资产", "fixed_asset")]
+                if r.get(k) is not None
+            ]
+            a_items.append({"name": "资产合计", "value": ta, "level": 2})
+            l_items = [
+                {"name": n, "value": r.get(k), "level": 0}
+                for n, k in [("应付账款", "accounts_payable"), ("预收款项", "advance_receivables"), ("短期借款", "short_loan")]
+                if r.get(k) is not None
+            ]
+            l_items.append({"name": "负债合计", "value": tl, "level": 2})
+            e_items = [{"name": "所有者权益合计（含少数股东权益）", "value": te, "level": 2}]
+
+        # 明细表占比统一为「占总资产比重」，便于两侧结构对照
+        for it in a_items + l_items + e_items:
+            it["share_pct"] = round(it["value"] / ta * 100, 2) if (ta and it.get("value") is not None and it["value"] >= 0) else None
+
+        total_le = (tl or 0) + (te or 0) if (tl is not None or te is not None) else None
         dar = r.get("debt_asset_ratio_pct")
         if dar is None and ta and tl is not None:
             dar = tl / ta * 100
+        tca, tcl = r.get("total_current_assets"), r.get("total_current_liab")
+        cr = r.get("current_ratio")
+        if cr is None and tca is not None and tcl:
+            cr = tca / tcl
         periods.append({
             "report_date": r["report_date"],
+            "report_type": r.get("report_type") or "",
             "assets": {"total": ta, "items": a_items},
             "liabilities": {"total": tl, "items": l_items},
-            "equity": {"total": te, "items": [{"name": "所有者权益合计（含少数股东权益）", "value": te}]},
+            "equity": {"total": te, "items": e_items},
+            "total_le": total_le,
+            "chart_assets": _chart_items(a_items, ta, "asset"),
+            "chart_liab": _chart_items(l_items, tl, "liab"),
             "ratios": {
                 "debt_asset_ratio_pct": round(dar, 2) if dar is not None else None,
-                "current_ratio": r.get("current_ratio"),
+                "current_ratio": cr,
                 "equity_ratio_pct": round(te / ta * 100, 2) if (te is not None and ta) else None,
             },
-            "has_missing_detail": any(x["value"] is None for x in a_items + l_items),
+            "has_missing_detail": False,
         })
+    src = f"东方财富完整资产负债表（{report_name}，{org_label}）" if detailed else "东方财富摘要资产负债表（RPT_DMSK_FN_BALANCE）"
+    note = (
+        "明细取自完整资产负债表原表，按科目标准顺序仅列示报告期披露的非零科目（不设「其他合并项」倒算差额）；"
+        "层级 1 为流动/非流动小计、层级 2 为报表总计，均直接引用原表数值；明细表占比 = 科目金额 ÷ 资产合计。"
+        "下方构成柱状图已将普通明细科目按同类合并精简（每侧最多 8 组，如货币资金、金融投资、应收款项、借款融资等，未匹配项并入「其他」），"
+        "不含小计、总计及「其中：」备查项，按合并后金额降序排列，避免重复计数；上方明细表仍保留全部原始披露科目。"
+        if detailed else
+        "完整明细接口暂不可用，已回退摘要资产负债表主要科目。"
+    )
     return {
         "available": bool(periods),
+        "detailed": detailed,
+        "org_label": org_label,
         "unit": "元",
-        "source": "东方财富摘要资产负债表（RPT_DMSK_FN_BALANCE，A股）",
-        "merge_note": "仅单列主要科目，其余资产/负债分别合并为「其他资产/其他负债（合并项）」（合计减已单列项倒算，缺失明细按 0 计）；非标准流动/非流动分类，银行、保险等金融企业科目口径差异较大。",
+        "source": src,
+        "merge_note": note,
         "periods": periods,
     }
 
