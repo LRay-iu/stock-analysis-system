@@ -5,6 +5,10 @@ __pycache__/
 # 运行时行情缓存、SQLite 数据库与同步导出（可自动重建）
 data/cache/
 data/sync/
+data/stock_workbooks/
+data/library_mapping.json
+data/auto_sync_run.log
+data/diag_*.txt
 data/*.db
 data/*.db-wal
 data/*.db-shm

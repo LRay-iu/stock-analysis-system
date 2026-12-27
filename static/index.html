@@ -27,6 +27,7 @@
       <button class="tab active" data-view="analysis">个股分析</button>
       <button class="tab" data-view="compare">自选对比</button>
       <button class="tab" data-view="market">市场估值</button>
+      <button class="tab" data-view="library">资料库同步</button>
     </nav>
   </header>
 
@@ -39,13 +40,18 @@
           <div class="suggest" id="suggest"></div>
         </div>
         <button class="btn" id="analyze-btn">分析</button>
-        <div class="quick">
-          <span>快捷：</span>
-          <button class="chip" data-symbol="600519">600519 贵州茅台</button>
-          <button class="chip" data-symbol="00700">00700 腾讯控股</button>
-          <button class="chip" data-symbol="AAPL">AAPL 苹果</button>
-          <button class="chip" id="add-watch-btn">+ 加入自选对比</button>
+      </div>
+
+      <div class="watch-switcher" id="watch-switcher">
+        <div class="ws-head">
+          <span class="ws-title">自选股快捷切换</span>
+          <span class="badge muted" id="ws-count">0</span>
+          <span class="ws-spacer"></span>
+          <button class="ws-nav" id="ws-prev" title="向左滚动">‹</button>
+          <button class="ws-nav" id="ws-next" title="向右滚动">›</button>
+          <button class="chip" id="add-watch-btn">+ 加入自选</button>
         </div>
+        <div class="ws-list" id="ws-list"></div>
       </div>
 
       <div id="analysis-body">
@@ -88,6 +94,20 @@
         <button class="btn ghost" id="market-refresh-btn">强制刷新缓存</button>
       </div>
       <div id="market-content"><div class="loading">正在加载指数估值数据…</div></div>
+    </section>
+
+    <!-- 资料库同步 -->
+    <section class="view" id="view-library">
+      <div class="search-panel">
+        <span style="font-weight:700;color:#1e4e79;font-size:15px">WorkBuddy 资料库同步</span>
+        <span id="lib-status-badge" class="badge muted">检测中…</span>
+        <span style="flex:1"></span>
+        <button class="btn" id="lib-sync-full">立即全量同步</button>
+        <button class="btn ghost" id="lib-sync-watch">仅同步自选股</button>
+        <button class="btn ghost" id="lib-boot">检查/补建目录与表</button>
+        <button class="btn ghost" id="lib-refresh">刷新状态</button>
+      </div>
+      <div id="lib-content"><div class="loading">正在读取同步状态…</div></div>
     </section>
 
   </main>

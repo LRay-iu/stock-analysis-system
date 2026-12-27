@@ -373,7 +373,7 @@ def fundamental_signals(quote: dict, financials: list[dict]) -> dict:
     if gm_score is not None:
         parts.append(("毛利率", gm_score))
     if not parts:
-        return {"available": False, "score": None, "detail": "基本面数据源未覆盖"}
+        return {"available": False, "score": None, "parts": [], "missing": ["营收/净利同比", "ROE", "毛利率"], "detail": "基本面数据源未覆盖"}
     score = sum(p[1] for p in parts) / len(parts)
     missing = []
     if growth is None:
@@ -551,13 +551,16 @@ def performance_mcap_series(quarterly_fin: list[dict], val_history: list[dict]) 
     return out
 
 
-def cash_flow_summary(rows: list[dict]) -> dict:
-    annual = [r for r in rows if str(r.get("report_date") or "").endswith("-12-31")][:8]
+def cash_flow_summary(rows: list[dict], meta: dict | None = None) -> dict:
+    meta = meta or {}
+    annual = [r for r in rows if r.get("is_annual") or str(r.get("report_date") or "").endswith("-12-31")][:8]
     return {
         "available": bool(annual),
         "unit": "元",
-        "source": "东方财富现金流量表（RPT_DMSK_FN_CASHFLOW，A股年报累计口径）",
-        "methodology": "近 8 个完整披露年度（12-31 年报累计数），非季度窗口拼接",
+        "currency_name": meta.get("currency_name") or "人民币",
+        "fiscal_label": bool(meta.get("fiscal_label")),
+        "source": meta.get("source") or "东方财富现金流量表（RPT_DMSK_FN_CASHFLOW，A股年报累计口径）",
+        "methodology": meta.get("methodology") or "近 8 个完整披露年度（12-31 年报累计数），非季度窗口拼接",
         "periods": annual,
     }
 
@@ -732,21 +735,21 @@ def _apply_combined_note_items(items: list[dict], fields: dict, combined_key: st
 _ASSET_CHART_GROUPS: list[tuple[str, list[str]]] = [
     ("货币资金及存放款项", ["货币资金", "现金及存放中央银行", "结算备付金", "存放同业"]),
     ("金融投资及债券资产", ["交易性金融资产", "衍生金融资产", "债权投资", "其他债权投资",
-                        "其他权益工具投资", "其他非流动金融资产", "公允价值计量金融资产", "发放贷款及垫款"]),
-    ("应收票据账款及预付", ["应收票据", "应收账款", "应收款项融资", "预付款项", "其他应收款", "长期应收款", "应收利息", "应收保费", "应收分保"]),
+                        "其他权益工具投资", "其他非流动金融资产", "公允价值计量金融资产", "发放贷款及垫款", "短期投资", "长期投资", "其他投资", "有价证券", "指定以公允价值", "按公允价值", "贷款及垫款", "客户贷款"]),
+    ("应收票据账款及预付", ["应收票据", "应收账款", "应收款项融资", "预付款项", "其他应收款", "长期应收款", "应收利息", "应收保费", "应收分保", "应收帐款", "预付按金", "预付款按金", "应收", "预付"]),
     ("存货与合同资产", ["存货", "合同资产", "持有待售资产"]),
-    ("固定及在建等长期资产", ["固定资产", "在建工程", "工程物资", "使用权资产", "油气资产", "生产性生物资产", "固定资产清理"]),
-    ("无形、商誉及长期待摊", ["无形资产", "商誉", "开发支出", "长期待摊费用", "递延所得税资产"]),
+    ("固定及在建等长期资产", ["固定资产", "在建工程", "工程物资", "使用权资产", "使用权", "油气资产", "生产性生物资产", "固定资产清理", "物业厂房及设备", "物业、厂房及设备", "物业及设备", "厂房及设备", "投资性房地产"]),
+    ("无形、商誉及长期待摊", ["无形资产", "商誉", "开发支出", "长期待摊费用", "递延所得税资产", "递延税项"]),
     ("同业拆借及融出买入", ["融出资金", "拆出资金", "买入返售", "存出保证金"]),
 ]
 _LIAB_CHART_GROUPS: list[tuple[str, list[str]]] = [
-    ("借款、债券及交易性负债", ["短期借款", "长期借款", "应付债券", "应付短期债券", "一年内到期的非流动负债", "交易性金融负债", "衍生金融负债"]),
+    ("借款、债券及交易性负债", ["短期借款", "长期借款", "应付债券", "应付短期债券", "一年内到期的非流动负债", "交易性金融负债", "衍生金融负债", "短期贷款", "长期贷款", "借款", "贷款", "公司债券", "租赁负债", "短期债务", "长期债务", "长期负债", "有息负债", "计息负债"]),
     ("同业负债与客户资金", ["吸收存款", "同业存放", "存放款项", "拆入资金", "卖出回购", "代理买卖证券款", "代理承销证券款", "其他金融机构存放"]),
-    ("应付票据及应付账款", ["应付票据", "应付账款"]),
-    ("合同负债与预收款项", ["合同负债", "预收款项"]),
-    ("应付薪酬、税费及股利", ["应付职工薪酬", "应交税费", "应付股利", "应付利息"]),
+    ("应付票据及应付账款", ["应付票据", "应付账款", "应付帐款"]),
+    ("合同负债与预收款项", ["合同负债", "预收款项", "递延收入"]),
+    ("应付薪酬、税费及股利", ["应付职工薪酬", "应交税费", "应付股利", "应付利息", "应付税项", "应付税款", "递延税项负债", "所得税"]),
     ("保险合同准备金", ["保险合同准备金", "未到期责任准备金", "未决赔款准备金", "寿险责任准备金", "长期健康险责任准备金", "责任准备金"]),
-    ("其他应付款项", ["其他应付款"]),
+    ("其他应付款项", ["其他应付款", "其他应付", "应计费用", "拨备"]),
 ]
 
 
@@ -792,7 +795,13 @@ def balance_sheet_summary(rows: list[dict]) -> dict:
         fields = r.get("fields")
         org_label = r.get("org_label") or org_label
         report_name = r.get("report_name") or report_name
-        if fields:
+        di = r.get("detail_items")
+        if di:
+            detailed = True
+            a_items = [dict(x) for x in di.get("assets") or []]
+            l_items = [dict(x) for x in di.get("liab") or []]
+            e_items = [dict(x) for x in di.get("equity") or []]
+        elif fields:
             detailed = True
             a_items = _build_detail_items(ASSET_SPEC, fields, ta)
             a_items = _apply_combined_note_items(a_items, fields, "NOTE_ACCOUNTS_RECE", "应收票据及应收账款", "NOTE_RECE", ta)
@@ -855,6 +864,8 @@ def balance_sheet_summary(rows: list[dict]) -> dict:
         "available": bool(periods),
         "detailed": detailed,
         "org_label": org_label,
+        "region_label": next((r.get("region_label") for r in rows if r.get("region_label")), "A股"),
+        "currency_name": next((r.get("currency_name") for r in rows if r.get("currency_name")), "人民币"),
         "unit": "元",
         "source": src,
         "merge_note": note,
@@ -902,6 +913,7 @@ def build_analysis(
     dividends: list[dict] | None = None,
     cash_flow: list[dict] | None = None,
     quarterly_financials: list[dict] | None = None,
+    cash_flow_meta: dict | None = None,
 ) -> dict:
     bars = kline  # 接口返回按日期升序（旧 -> 新）
     tech = technical_signals(bars, quote)
@@ -942,7 +954,7 @@ def build_analysis(
         "dividend_yield_series": div_series,
         "valuation_bands": bands,
         "balance_sheet": balance_sheet_summary(balance or []),
-        "cash_flow": cash_flow_summary(cash_flow or []),
+        "cash_flow": cash_flow_summary(cash_flow or [], cash_flow_meta),
         "meta": {
             "source": "东方财富公开行情接口（行情/K线/资金流/财报/资产负债表/现金流量表/分红/历史估值）",
             "fetched_at": quote.get("fetched_at"),

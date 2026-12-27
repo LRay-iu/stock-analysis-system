@@ -1518,12 +1518,9 @@ def build_index(key: str, sync_library: bool = True) -> dict:
 # ---------------------------------------------------------------------------
 
 def _resolve_skill_db() -> str:
-    candidates = sorted(glob.glob("D:/application/WorkBuddy/versions/*/resources/app.asar.unpacked/resources/plugins/workbuddy-builtin/skills/library/database"), reverse=True)
-    for c in candidates:
-        if os.path.isfile(os.path.join(c, "db_edit.py")):
-            return c
-    fallback = "D:/application/WorkBuddy/versions/5.13.2/resources/app.asar.unpacked/resources/plugins/workbuddy-builtin/skills/library/database"
-    return fallback
+    import wb_paths  # noqa: PLC0415
+    d = wb_paths.skill_dir()
+    return os.path.join(d, "database") if d else ""
 
 
 SKILL_DB = _resolve_skill_db()
@@ -1532,6 +1529,14 @@ EDIT_SCRIPT = os.path.join(SKILL_DB, "db_edit.py")
 
 
 def _library_info(key: str) -> dict:
+    import wb_paths  # noqa: PLC0415
+    m = wb_paths.read_mapping()
+    did = (m.get("tables") or {}).get(key)
+    fid = (m.get("folders") or {}).get("市场估值分析")
+    if did:
+        return {"title": key, "database_id": did,
+                "url": f"https://www.workbuddy.cn/space/d/{did}",
+                "folder_id": fid or "", "folder_url": f"https://www.workbuddy.cn/space/d/{fid}" if fid else ""}
     if os.path.exists(TABLES_JSON):
         try:
             with open(TABLES_JSON, "r", encoding="utf-8") as f:
@@ -1545,16 +1550,13 @@ def _library_info(key: str) -> dict:
 
 
 def _run_db_script(args: list[str], stdin_text: str | None = None) -> dict:
+    import wb_paths  # noqa: PLC0415
     if getattr(sys, "frozen", False) or not args or not os.path.isfile(args[0]):
         raise RuntimeError("当前运行环境未接入 WorkBuddy 资料库脚本，已跳过资料库同步（本地数据库不受影响）")
-    p = subprocess.run(
-        [sys.executable] + args,
-        input=stdin_text.encode("utf-8") if stdin_text is not None else None,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False, timeout=180,
-    )
-    out = p.stdout.decode("utf-8", errors="replace").strip()
-    err = p.stderr.decode("utf-8", errors="replace").strip()
-    if p.returncode != 0:
+    code, out, err = wb_paths.run_silent([sys.executable] + args, stdin_text=stdin_text, timeout=180)
+    out = out.strip()
+    err = err.strip()
+    if code != 0:
         raise RuntimeError(f"资料库脚本失败 {args[0]}: {err or out[:400]}")
     for line in out.splitlines():
         if line.startswith("KS_DB_") and "\t" in line:

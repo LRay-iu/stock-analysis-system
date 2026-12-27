@@ -8,41 +8,41 @@
 
 from __future__ import annotations
 
-import glob
 import json
 import os
-import subprocess
 import sys
 import time
 from typing import Any
 
 import database
+import wb_paths
 
 BASE_DIR = database.RUNTIME_DIR
 TABLES_JSON = os.path.join(database.RESOURCE_DIR, "backend", "index_tables.json")
 LIB_CACHE_TTL = 1800  # 资料库表快照缓存 30 分钟
 
-# 个人空间根目录已有的个股主题表（沪深300 成分同步产出）
-STOCK_TABLES = {
+# 个股主题表按当前登录账号的映射动态获取（缺省回退到本机默认 ID）
+STOCK_TABLE_DEFAULTS = {
     "company_fin": "4o5vdKJJ5IBnY83bxe0lLG",     # 公司业绩
     "balance": "oROafsH24qJE3C8V9IHDrL",          # 资产负债表（汇总口径）
     "dividend": "AKc2AkHav18W11tJRjXeLk",         # 公司分红
     "share_mcap": "Vh9sZA5wUj37SGF5JQRtaN",       # 股本与市值
 }
+STOCK_TABLE_TITLES = {"company_fin": "公司业绩", "balance": "资产负债表",
+                      "dividend": "公司分红", "share_mcap": "股本与市值"}
+
+
+def _stock_table_id(key: str) -> str:
+    return str((wb_paths.read_mapping().get("tables") or {}).get(STOCK_TABLE_TITLES[key])
+               or STOCK_TABLE_DEFAULTS[key])
 
 
 def _skill_db_dir() -> str:
-    candidates = sorted(
-        glob.glob("D:/application/WorkBuddy/versions/*/resources/app.asar.unpacked/resources/plugins/workbuddy-builtin/skills/library/database"),
-        reverse=True,
-    )
-    for c in candidates:
-        if os.path.isfile(os.path.join(c, "db_query.py")):
-            return c
-    return "D:/application/WorkBuddy/versions/5.13.2/resources/app.asar.unpacked/resources/plugins/workbuddy-builtin/skills/library/database"
+    d = wb_paths.skill_dir()
+    return os.path.join(d, "database") if d else ""
 
 
-QUERY_SCRIPT = os.path.join(_skill_db_dir(), "db_query.py")
+QUERY_SCRIPT = os.path.join(_skill_db_dir(), "db_query.py") if _skill_db_dir() else ""
 
 
 def table_records(db_id: str, ttl: float = LIB_CACHE_TTL) -> list[dict[str, Any]]:
@@ -54,12 +54,10 @@ def table_records(db_id: str, ttl: float = LIB_CACHE_TTL) -> list[dict[str, Any]
     if getattr(sys, "frozen", False) or not os.path.isfile(QUERY_SCRIPT):
         return hit["payload"] if hit is not None else []
     try:
-        p = subprocess.run(
+        rc, out, err = wb_paths.run_silent(
             [sys.executable, QUERY_SCRIPT, "--target", db_id, "--target-kind", "id",
-             "--ask", "records", "--limit", "10000"],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False, timeout=150,
+             "--ask", "records", "--limit", "10000"], timeout=150,
         )
-        out = p.stdout.decode("utf-8", errors="replace")
         records: list[dict] = []
         for line in out.splitlines():
             if line.startswith("KS_DB_QUERY_OK") and "\t" in line:
@@ -67,8 +65,8 @@ def table_records(db_id: str, ttl: float = LIB_CACHE_TTL) -> list[dict[str, Any]
                 records = d.get("results") or []
                 break
         else:
-            if p.returncode != 0:
-                raise RuntimeError(p.stderr.decode("utf-8", errors="replace")[:200] or "db_query failed")
+            if rc != 0:
+                raise RuntimeError(err[:200] or "db_query failed")
         database.cache_set(ck, records, ttl, namespace=database.NS_INDEX)
         return records
     except Exception:  # noqa: BLE001
@@ -78,6 +76,9 @@ def table_records(db_id: str, ttl: float = LIB_CACHE_TTL) -> list[dict[str, Any]
 
 
 def index_table_id(key: str) -> str | None:
+    did = (wb_paths.read_mapping().get("tables") or {}).get(key)
+    if did:
+        return str(did)
     try:
         with open(TABLES_JSON, "r", encoding="utf-8") as f:
             cfg = json.load(f)
@@ -114,12 +115,10 @@ def filtered_records(db_id: str, filter_obj: dict, ttl: float = LIB_CACHE_TTL) -
     if getattr(sys, "frozen", False) or not os.path.isfile(QUERY_SCRIPT):
         return hit["payload"] if hit is not None else []
     try:
-        p = subprocess.run(
+        _rc, out, _err = wb_paths.run_silent(
             [sys.executable, QUERY_SCRIPT, "--target", db_id, "--target-kind", "id",
-             "--ask", "records", "--filter", fjson, "--limit", "200"],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False, timeout=120,
+             "--ask", "records", "--filter", fjson, "--limit", "200"], timeout=120,
         )
-        out = p.stdout.decode("utf-8", errors="replace")
         records: list[dict] = []
         for line in out.splitlines():
             if line.startswith("KS_DB_QUERY_OK") and "\t" in line:
@@ -134,7 +133,7 @@ def filtered_records(db_id: str, filter_obj: dict, ttl: float = LIB_CACHE_TTL) -
 def company_financials(code: str) -> list[dict]:
     """从资料库「公司业绩」表按股票代码过滤读取某公司累计财报（单位换算为「元」）。"""
     out = []
-    for r in filtered_records(STOCK_TABLES["company_fin"], {"股票代码": str(code)}):
+    for r in filtered_records(_stock_table_id("company_fin"), {"股票代码": str(code)}):
         if _txt(r.get("股票代码")).strip() != str(code):
             continue
         rd = _txt(r.get("报告期"))[:10]

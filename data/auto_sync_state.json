@@ -1,0 +1,40 @@
+{
+ "started_at": "2026-12-27T16:17:01+08:00",
+ "tasks": {
+  "tables": {
+   "ok": true,
+   "seconds": 224.4,
+   "detail": ": 1566}, {\"table\": \"资产负债表\", \"database_id\": \"oROafsH24qJE3C8V9IHDrL\", \"csv_rows\": 1200, \"updates\": 1200, \"adds\": 0, \"existing_before\": 1200}, {\"table\": \"公司业绩\", \"database_id\": \"4o5vdKJJ5IBnY83bxe0lLG\", \"csv_rows\": 1120, \"updates\": 1120, \"adds\": 0, \"existing_before\": 1120}, {\"table\": \"股本与市值\", \"database_id\": \"Vh9sZA5wUj37SGF5JQRtaN\", \"csv_rows\": 300, \"updates\": 300, \"adds\": 0, \"existing_before\": 600}]"
+  },
+  "workbooks": {
+   "ok": true,
+   "seconds": 183.1,
+   "steps": {
+    "fetch": {
+     "ok": true,
+     "detail": "FETCH 公司业绩: 1120 行\r\nFETCH 公司分红: 1566 行\r\nFETCH 资产负债表: 1200 行\r\nFETCH 股本与市值: 600 行\r\nFETCH_OK D:\\Data\\WorkBuddy_program\\stock-analysis-system\\data\\stock_workbooks\\records.json"
+    },
+    "build": {
+     "ok": true,
+     "detail": "BUILD 50/300\r\nBUILD 100/300\r\nBUILD 150/300\r\nBUILD 200/300\r\nBUILD 250/300\r\nBUILD 300/300\r\nBUILD_OK 300 个文件，本次追加新行 15 -> D:\\Data\\WorkBuddy_program\\stock-analysis-system\\data\\stock_workbooks\\A股"
+    },
+    "upload": {
+     "ok": true,
+     "detail": "UPLOAD 25/300 成功 25\r\nUPLOAD 50/300 成功 50\r\nUPLOAD 75/300 成功 75\r\nUPLOAD 100/300 成功 100\r\nUPLOAD 125/300 成功 125\r\nUPLOAD 150/300 成功 150\r\nUPLOAD 175/300 成功 175\r\nUPLOAD 200/300 成功 200\r\nUPLOAD 225/300 成功 225\r\nUPLOAD 250/300 成功 250\r\nUPLOAD 275/300 成功 275\r\nUPLOAD 300/300 成功 300\r\nUPLOAD_OK 300/300（原地更新 300，新建 0），失败 0，报告 D:\\Data\\WorkBuddy_program\\stock-analysis-system\\data\\stock_workbooks\\upload_report.json"
+    }
+   }
+  },
+  "watchlist": {
+   "ok": true,
+   "seconds": 5.8,
+   "detail": "WATCHLIST_FILES_OK {\"at\": \"2026-12-27T16:23:55+08:00\", \"ok\": 5, \"updated\": 5, \"created\": 0, \"failed\": [], \"skipped_no_data\": [{\"code\": \"01810\", \"name\": \"小米集团-W\", \"market\": \"HK\"}, {\"code\": \"600993\", \"name\": \"马应龙\", \"market\": \"CN\"}, {\"code\": \"00700\", \"name\": \"腾讯控股\", \"market\": \"HK\"}, {\"code\": \"AAPL\", \"name\": \"苹果\", \"market\": \"US\"}]}"
+  }
+ },
+ "ok": true,
+ "workbuddy": {
+  "ok": true,
+  "info": "已连接 WorkBuddy，可见 2 个空间"
+ },
+ "space_id": "aiQb2giytMfNa3FRHdjyHJ",
+ "finished_at": "2026-12-27T16:23:55+08:00"
+}

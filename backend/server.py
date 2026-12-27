@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import adapter  # noqa: E402
 import database  # noqa: E402
+import hk_us_finance  # noqa: E402
 import indicators  # noqa: E402
 import index_valuation  # noqa: E402
 
@@ -35,16 +36,28 @@ def analyze_one(raw_symbol: str, compact: bool = False) -> dict:
     kline = adapter.get_kline(secid, limit=260)
     flow = adapter.get_fund_flow(secid, limit=60)
     is_cn = sym["market"] == "CN"
-    financials = adapter.get_financials(sym["code"]) if is_cn else []
-    financials_8y = adapter.get_financials_8y(sym["code"]) if is_cn else []
-    quarterly_financials = adapter.get_quarterly_financials(sym["code"]) if is_cn else []
-    val_history = adapter.get_valuation_history(sym["code"]) if is_cn else []
-    dividends = adapter.get_dividend_history(sym["code"]) if is_cn else []
-    balance = adapter.get_balance_sheet(sym["secid"]) if is_cn else []
-    cash_flow = adapter.get_cash_flow(sym["secid"]) if is_cn else []
+    if is_cn:
+        financials = adapter.get_financials(sym["code"])
+        financials_8y = adapter.get_financials_8y(sym["code"])
+        quarterly_financials = adapter.get_quarterly_financials(sym["code"])
+        val_history = adapter.get_valuation_history(sym["code"])
+        dividends = adapter.get_dividend_history(sym["code"])
+        balance = adapter.get_balance_sheet(sym["secid"])
+        cash_flow = adapter.get_cash_flow(sym["secid"])
+        cf_meta = None
+    else:
+        bundle = hk_us_finance.get_bundle(secid, quote)
+        financials = bundle["financials"]
+        financials_8y = bundle["financials_8y"]
+        quarterly_financials = bundle["quarterly_financials"]
+        val_history = bundle["valuation_history"]
+        dividends = []
+        balance = bundle["balance_rows"]
+        cash_flow = bundle.get("cash_flow_rows") or []
+        cf_meta = bundle.get("cash_flow_meta")
     result = indicators.build_analysis(
         quote, kline, flow, financials, val_history, balance, financials_8y, dividends, cash_flow,
-        quarterly_financials,
+        quarterly_financials, cash_flow_meta=cf_meta,
     )
     result["kline"] = kline
     result["symbol"] = sym
@@ -104,6 +117,9 @@ def _warm_watchlist_data(rmap: dict[str, dict]) -> None:
                 pass
 
     threading.Thread(target=_job, daemon=True).start()
+
+
+_LIB_SYNC_RUNNING = False
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -198,6 +214,29 @@ class Handler(BaseHTTPRequestHandler):
                 vp["refreshing"] = index_valuation.is_refreshing(key)
                 vp["build_error"] = index_valuation.last_error(key)
                 return self._json(200, vp)
+            if path == "/api/library/status":
+                import auto_sync  # noqa: PLC0415
+                import wb_paths  # noqa: PLC0415
+                state = {}
+                if os.path.isfile(auto_sync.STATE_FILE):
+                    with open(auto_sync.STATE_FILE, "r", encoding="utf-8") as f:
+                        state = json.load(f)
+                logs = []
+                if os.path.isfile(auto_sync.LOG_FILE):
+                    with open(auto_sync.LOG_FILE, "r", encoding="utf-8") as f:
+                        logs = f.read().splitlines()[-40:]
+                m = wb_paths.read_mapping()
+                return self._json(200, {
+                    "available": wb_paths.is_available(),
+                    "space_id": m.get("space_id") or "",
+                    "folders": len(m.get("folders") or {}),
+                    "tables": len(m.get("tables") or {}),
+                    "mapping": m,
+                    "running": _LIB_SYNC_RUNNING or os.path.isfile(auto_sync.LOCK_FILE),
+                    "state": state,
+                    "logs": logs,
+                    "server_time": adapter.ts_str(),
+                })
             if path == "/api/watchlist":
                 rows = database.watchlist_list()
                 return self._json(200, {
@@ -247,6 +286,39 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         try:
+            if path == "/api/library/sync":
+                global _LIB_SYNC_RUNNING  # noqa: PLW0603
+                import auto_sync  # noqa: PLC0415
+                body = self._read_json_body()
+                mode = str(body.get("mode") or "full")
+                if mode == "bootstrap":
+                    import library_bootstrap  # noqa: PLC0415
+                    m = library_bootstrap.ensure_mapping(force=bool(body.get("force")))
+                    return self._json(200, {"started": False, "done": True, "mode": "bootstrap",
+                                            "space_id": m.get("space_id"),
+                                            "folders": len(m.get("folders") or {}),
+                                            "tables": len(m.get("tables") or {})})
+                if mode == "watchlist":
+                    tasks = ["watchlist"]
+                elif mode == "indexes":
+                    tasks = ["indexes"]
+                else:
+                    tasks = list(auto_sync.DEFAULT_TASKS)
+                if body.get("indexes") and "indexes" not in tasks:
+                    tasks.append("indexes")
+                if _LIB_SYNC_RUNNING or os.path.isfile(auto_sync.LOCK_FILE):
+                    return self._json(409, {"error": "已有同步任务正在运行，请等待完成"})
+                def _job():
+                    global _LIB_SYNC_RUNNING  # noqa: PLW0603
+                    _LIB_SYNC_RUNNING = True
+                    try:
+                        auto_sync.run_once(tasks=tasks, quiet=True)
+                    except Exception as exc:  # noqa: BLE001
+                        sys.stderr.write(f"[library-sync] {type(exc).__name__}: {exc}\n")
+                    finally:
+                        _LIB_SYNC_RUNNING = False
+                threading.Thread(target=_job, daemon=True, name="library-sync").start()
+                return self._json(200, {"started": True, "tasks": tasks})
             if path == "/api/watchlist":
                 body = self._read_json_body()
                 if "symbols" in body and isinstance(body.get("symbols"), list):
